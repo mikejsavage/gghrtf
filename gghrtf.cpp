@@ -1,7 +1,6 @@
 #include "gghrtf.h"
 #include "ghrft_format.h"
 
-#include <algorithm>
 #include <math.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -52,6 +51,12 @@ T min2( T a, T b ) {
 	return a < b ? a : b;
 }
 
+static float clamp11( float x ) {
+	if( x < -1.0f ) return -1.0f;
+	if( x > 1.0f ) return 1.0f;
+	return x;
+}
+
 struct gghIndexAndBlend {
 	size_t idx;
 	float t;
@@ -66,12 +71,14 @@ static gghIndexAndBlend index_and_blend( size_t n, float t01 ) {
 
 static gghIndexAndBlend find_elevation( size_t n, float elevation ) {
 	// elevation in [-pi/2, pi/2]
-	return index_and_blend( n, ( elevation + InvPI / 2.0f ) / InvPI );
+	return index_and_blend( n, ( elevation + PI / 2.0f ) * InvPI );
 }
 
 static gghIndexAndBlend find_azimuth( size_t n, float azimuth ) {
 	// azimuth in [-pi, pi]
-	return index_and_blend( n, ( azimuth + PI ) / ( PI * 2.0f ) );
+	float const scaled = ( InvPI * 0.5f * azimuth + 1.0f ) * float( n );
+	size_t const idx = size_t( scaled );
+	return { idx % n, scaled - float( idx ) };
 }
 
 static float blend_l( const gghContext & ctx, size_t elevation_base, size_t elevation_idx, size_t azimuth_offset, float weight, gghStereoSample ( &blended )[ MaxHRIRSize ] ) {
@@ -80,7 +87,7 @@ static float blend_l( const gghContext & ctx, size_t elevation_base, size_t elev
 	for( size_t i = 0; i < ctx.taps_per_hrir; i++ ) {
 		blended[ i ].l += hrir[ i ] * weight;
 	}
-	return ctx.delays.ptr[ idx ] * DelayScale;
+	return ctx.delays.ptr[ idx ] * DelayScale * weight;
 }
 
 static float blend_r( const gghContext & ctx, size_t elevation_base, size_t elevation_idx, size_t azimuth_offset, float weight, gghStereoSample ( &blended )[ MaxHRIRSize ] ) {
@@ -89,7 +96,7 @@ static float blend_r( const gghContext & ctx, size_t elevation_base, size_t elev
 	for( size_t i = 0; i < ctx.taps_per_hrir; i++ ) {
 		blended[ i ].r += hrir[ i ] * weight;
 	}
-	return ctx.delays.ptr[ idx ] * DelayScale;
+	return ctx.delays.ptr[ idx ] * DelayScale * weight;
 }
 
 static gghStereoDelay bilerp_hrir( const gghContext & ctx, float elevation, float azimuth, gghStereoSample ( &hrir )[ MaxHRIRSize ] ) {
@@ -104,8 +111,10 @@ static gghStereoDelay bilerp_hrir( const gghContext & ctx, float elevation, floa
 
 	gghIndexAndBlend az0L = find_azimuth( ctx.azimuths_per_elevation.ptr[ elev0.idx ], azimuth );
 	gghIndexAndBlend az1L = find_azimuth( ctx.azimuths_per_elevation.ptr[ elev1 ], azimuth );
-	gghIndexAndBlend az0R = find_azimuth( ctx.azimuths_per_elevation.ptr[ elev0.idx ], -azimuth );
-	gghIndexAndBlend az1R = find_azimuth( ctx.azimuths_per_elevation.ptr[ elev1 ], -azimuth );
+	/* The right ear is the mirror of the left: same fractional blend, mirrored
+	 * index. */
+	gghIndexAndBlend az0R = { ( ctx.azimuths_per_elevation.ptr[ elev0.idx ] - az0L.idx ) % ctx.azimuths_per_elevation.ptr[ elev0.idx ], az0L.t };
+	gghIndexAndBlend az1R = { ( ctx.azimuths_per_elevation.ptr[ elev1 ] - az1L.idx ) % ctx.azimuths_per_elevation.ptr[ elev1 ], az1L.t };
 
 	for( size_t i = 0; i < ctx.taps_per_hrir; i++ ) {
 		hrir[ i ] = { 0.0f, 0.0f };
@@ -162,6 +171,15 @@ void ggh_set_listener( gghContext * ctx, gghVec3 pos, gghVec3 forward, gghVec3 u
 	ctx->listener.up = up;
 }
 
+static void convolve_stereo( gghSpan< const gghStereoSample > hrir, const float * left, const float * right, size_t n, float * accum ) {
+    for( size_t i = 0; i < n; i++ ) {
+        for( size_t j = 0; j < hrir.n; j++ ) {
+            accum[ ( i + j ) * 2 + 0 ] += hrir.ptr[ j ].l * left[ i ];
+            accum[ ( i + j ) * 2 + 1 ] += hrir.ptr[ j ].r * right[ i ];
+        }
+    }
+}
+
 void ggh_binauralize(
 	const gghContext * ctx, gghSourceState * state, gghVec3 source_pos,
 	const float * in_mono, float * out_stereo, size_t num_frames
@@ -176,26 +194,23 @@ void ggh_binauralize(
 	float z = -dot( to_source, ctx->listener.forward );
 
 	gghStereoSample hrir[ MaxHRIRSize ];
-	gghStereoDelay delays = bilerp_hrir( *ctx, asinf( std::clamp( y, -1.0f, 1.0f ) ), atan2f( x, -z ), hrir );
+	gghStereoDelay delays = bilerp_hrir( *ctx, asinf( clamp11( y ) ), atan2f( x, -z ), hrir );
 
 	size_t w = state->cursor;
 	size_t maxChunk = MaxHRIRSize - ctx->taps_per_hrir;
 	for( size_t base = 0; base < num_frames; base += maxChunk ) {
 		size_t chunk = min2( num_frames - base, maxChunk );
 
+		/* Assemble the per-ear delayed input samples for this chunk. */
+		float left[ MaxHRIRSize ], right[ MaxHRIRSize ];
 		for( size_t i = 0; i < chunk; i++ ) {
-			/* Write the current sample, then read the delayed sample (which
-			 * is behind the write, so not yet overwritten this pass). */
 			state->history[ ( w + i ) % HRIR_HISTORY ] = in_mono[ base + i ];
-			size_t const src = ( w + i + HRIR_HISTORY - delays.l ) % HRIR_HISTORY;
-			float const left = state->history[ src ];
-			size_t const srcR = ( w + i + HRIR_HISTORY - delays.r ) % HRIR_HISTORY;
-			float const right = state->history[ srcR ];
-			for( unsigned j = 0; j < ctx->taps_per_hrir; j++ ) {
-				state->accum[ ( i + j ) * 2 + 0 ] += hrir[ j ].l * left;
-				state->accum[ ( i + j ) * 2 + 1 ] += hrir[ j ].r * right;
-			}
+			left[ i ] = state->history[ ( w + i + HRIR_HISTORY - delays.l ) % HRIR_HISTORY ];
+			right[ i ] = state->history[ ( w + i + HRIR_HISTORY - delays.r ) % HRIR_HISTORY ];
 		}
+
+		convolve_stereo( { hrir, ctx->taps_per_hrir }, left, right, chunk, state->accum );
+
 		for( size_t i = 0; i < chunk; i++ ) {
 			out_stereo[ ( base + i ) * 2 + 0 ] = state->accum[ i * 2 + 0 ];
 			out_stereo[ ( base + i ) * 2 + 1 ] = state->accum[ i * 2 + 1 ];
