@@ -22,11 +22,11 @@ example: build
 test: converter example
     build/mhr2ghrft "openal-soft/hrtf/Default HRTF.mhr" "build/Default HRTF.ghrtf"
 
-# Validate against OpenAL-soft's loopback renderer (needs openal-soft built).
-compare: converter example
-    g++ {{cxxflags}} -Iopenal-soft/include tools/compare.cpp -L. -lgghrtf \
-        -Lopenal-soft/build -lopenal -Wl,-rpath,openal-soft/build -o build/compare
-    ./build/compare "build/Default HRTF.ghrtf"
+# Fuzz random directions vs OpenAL-soft (needs openal-soft built).
+fuzz: converter example
+    g++ {{cxxflags}} -Iopenal-soft/include tools/fuzz.cpp -L. -lgghrtf \
+        -Lopenal-soft/build -lopenal -Wl,-rpath,openal-soft/build -o build/fuzz
+    ./build/fuzz "build/Default HRTF.ghrtf" 1000
 
 clean:
     rm -rf build libgghrtf.a
