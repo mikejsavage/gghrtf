@@ -230,7 +230,7 @@ int main( int argc, char **argv ) {
 
 	std::vector< std::uint8_t > out = std::vector< std::uint8_t >( offset );
 	gghHeader *hdr = reinterpret_cast< gghHeader * >( out.data() );
-	std::memcpy( hdr->magic, "GGHRTFv1", 8 );
+	std::memcpy( hdr->magic, GGHRTF_MAGIC, sizeof( hdr->magic ) );
 	hdr->sample_rate = outRate;
 	hdr->taps_per_hrir = irSize;
 	hdr->sections[ GGH_SECTION_ELEVS ]  = { std::uint32_t( elevsOff ),  std::uint32_t( azimuths.size() * sizeof( uint16_t ) ) };

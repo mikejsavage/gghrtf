@@ -144,7 +144,7 @@ bool ggh_init( gghContext * ctx, const void * data, size_t n ) {
 	if( n < sizeof( gghHeader ) )
 		return false;
 	const gghHeader * header = ( const gghHeader * ) data;
-	if( memcmp( header->magic, "GGHRTFv1", sizeof( header->magic ) ) != 0 )
+	if( memcmp( header->magic, GGHRTF_MAGIC, sizeof( header->magic ) ) != 0 )
 		return false;
 
 	*ctx = gghContext {
