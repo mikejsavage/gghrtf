@@ -67,7 +67,7 @@ struct gghIndexAndBlend {
 };
 
 static gghIndexAndBlend indexify( float coord ) {
-	size_t const idx = size_t( coord );
+	size_t idx = size_t( coord );
 	return { idx, coord - float( idx ) };
 }
 
@@ -101,8 +101,8 @@ static gghStereoDelay bilerp_hrir( const gghContext & ctx, float elevation, floa
 	}
 	size_t ir1 = elev1 == elev0.idx ? ir0 : ir0 + ctx.azimuths_per_elevation.ptr[ elev0.idx ];
 
-	size_t const azcount0 = ctx.azimuths_per_elevation.ptr[ elev0.idx ];
-	size_t const azcount1 = ctx.azimuths_per_elevation.ptr[ elev1 ];
+	size_t azcount0 = ctx.azimuths_per_elevation.ptr[ elev0.idx ];
+	size_t azcount1 = ctx.azimuths_per_elevation.ptr[ elev1 ];
 
 	gghIndexAndBlend az0L = azimuth_index( azcount0, azimuth );
 	gghIndexAndBlend az1L = azimuth_index( azcount1, azimuth );
