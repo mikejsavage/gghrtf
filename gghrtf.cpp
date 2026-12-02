@@ -83,11 +83,12 @@ static gghIndexAndBlend azimuth_index( size_t n, float azimuth ) {
 
 static float blend( const gghContext & ctx, size_t ir_base, size_t az_count, size_t azimuth_offset, float weight, float * out ) {
 	constexpr float DelayScale = 0.25f; // convert 6.2 fixed to float
+	constexpr float Dequantize = 1.0f / 32767.0f; // s16 -> [-1-eps, 1]
 
 	size_t idx = ir_base + azimuth_offset % az_count;
-	const float * hrir = &ctx.taps.ptr[ idx * ctx.taps_per_hrir ];
+	const int16_t * hrir = &ctx.taps.ptr[ idx * ctx.taps_per_hrir ];
 	for( size_t i = 0; i < ctx.taps_per_hrir; i++ ) {
-		out[ i ] += hrir[ i ] * weight;
+		out[ i ] += hrir[ i ] * ( Dequantize * weight );
 	}
 	return ctx.delays.ptr[ idx ] * DelayScale * weight;
 }
@@ -153,7 +154,7 @@ bool ggh_init( gghContext * ctx, const void * data, size_t n ) {
 		.sample_rate = header->sample_rate,
 		.taps_per_hrir = uint8_t( header->taps_per_hrir ), // TODO: fix format
 		.azimuths_per_elevation = decode_section< uint16_t >( data, n, GGH_SECTION_ELEVS ),
-		.taps = decode_section< float >( data, n, GGH_SECTION_TAPS ), // TODO: maybe these can be quantized?
+		.taps = decode_section< int16_t >( data, n, GGH_SECTION_TAPS ),
 		.delays = decode_section< uint8_t >( data, n, GGH_SECTION_DELAYS ),
 	};
 

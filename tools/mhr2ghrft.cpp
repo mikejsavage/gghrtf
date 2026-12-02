@@ -222,10 +222,15 @@ int main( int argc, char **argv ) {
 	unsigned const outRate = ( argc > 3 ) ? std::strtoul( argv[ 3 ], nullptr, 10 ) : rate;
 	resample( taps, irTotal, irSize, delays, rate, outRate );
 
+	/* Quantize taps to 16-bit (they lie in [-1,1]). */
+	std::vector< std::int16_t > taps16 = std::vector< std::int16_t >( taps.size() );
+	for( size_t i = 0; i < taps.size(); i++ )
+		taps16[ i ] = std::int16_t( std::lround( taps[ i ] * 32767.0 ) );
+
 	/* Lay out the file: header, then each section 16-aligned. */
 	size_t offset = align16( sizeof( gghHeader ) );
 	size_t const elevsOff = offset;  offset = align16( offset + azimuths.size() * sizeof( uint16_t ) );
-	size_t const tapsOff = offset;   offset = align16( offset + taps.size() * sizeof(float) );
+	size_t const tapsOff = offset;   offset = align16( offset + taps16.size() * sizeof(std::int16_t) );
 	size_t const delaysOff = offset; offset = align16( offset + delays.size() * sizeof(std::uint8_t) );
 
 	std::vector< std::uint8_t > out = std::vector< std::uint8_t >( offset );
@@ -234,11 +239,11 @@ int main( int argc, char **argv ) {
 	hdr->sample_rate = outRate;
 	hdr->taps_per_hrir = irSize;
 	hdr->sections[ GGH_SECTION_ELEVS ]  = { std::uint32_t( elevsOff ),  std::uint32_t( azimuths.size() * sizeof( uint16_t ) ) };
-	hdr->sections[ GGH_SECTION_TAPS ]   = { std::uint32_t( tapsOff ),   std::uint32_t( taps.size() * sizeof(float) ) };
+	hdr->sections[ GGH_SECTION_TAPS ]   = { std::uint32_t( tapsOff ),   std::uint32_t( taps16.size() * sizeof(std::int16_t) ) };
 	hdr->sections[ GGH_SECTION_DELAYS ] = { std::uint32_t( delaysOff ), std::uint32_t( delays.size() * sizeof(std::uint8_t) ) };
 
 	std::memcpy( out.data() + elevsOff,  azimuths.data(), azimuths.size() * sizeof( uint16_t ) );
-	std::memcpy( out.data() + tapsOff,   taps.data(),    taps.size() * sizeof(float) );
+	std::memcpy( out.data() + tapsOff,   taps16.data(),   taps16.size() * sizeof(std::int16_t) );
 	std::memcpy( out.data() + delaysOff, delays.data(),  delays.size() * sizeof(std::uint8_t) );
 
 	std::ofstream of = std::ofstream{ argv[ 2 ], std::ios::binary };

@@ -15,7 +15,7 @@ struct gghContext {
 	// their own HRIR (float[taps_per_hrir]) and ITD
 	uint8_t taps_per_hrir;
 	gghSpan< const uint16_t > azimuths_per_elevation;
-	gghSpan< const float > taps;
+	gghSpan< const int16_t > taps;
 	gghSpan< const uint8_t > delays;
 
 	struct {
