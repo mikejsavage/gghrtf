@@ -1,17 +1,18 @@
-cxxflags := "-std=c++20 -O2 -Wall -Wextra -pedantic -I."
+cxxflags := "-std=c++20 -O2 -Wall -Wextra -pedantic -I. -Ibuild"
 
-build:
+build: data
     @mkdir -p build
     g++ -o build/gghrtf.o {{cxxflags}} -c gghrtf.cpp
     ar rcs libgghrtf.a build/gghrtf.o
 
+data: converter
+    build/mhr2ghrft "openal-soft/hrtf/Default HRTF.mhr" "build/gghrtf_data.h"
+
 converter:
+    @mkdir -p build
     g++ -o build/mhr2ghrft {{cxxflags}} tools/mhr2ghrft.cpp
 
-ghrtf: converter
-    build/mhr2ghrft "openal-soft/hrtf/Default HRTF.mhr" "build/Default HRTF.ghrtf"
-
-example: build ghrtf
+example: build
     g++ -o build/example {{cxxflags}} -Isdl examples/example.cpp -L. -lgghrtf sdl/libSDL3.a \
         -framework CoreAudio -framework AudioToolbox -framework CoreFoundation -framework IOKit \
         -framework Metal -framework QuartzCore -framework Cocoa -framework ForceFeedback \
@@ -22,10 +23,10 @@ example: build ghrtf
         -framework Foundation -framework AppKit -framework CoreLocation -framework CoreHaptics \
         -framework CoreWLAN -framework CoreBluetooth -framework UniformTypeIdentifiers
 
-fuzz: ghrtf
+fuzz: build
     g++ -o build/fuzz {{cxxflags}} -Iopenal-soft/include tools/fuzz.cpp -L. -lgghrtf \
         -Lopenal-soft/build -lopenal -Wl,-rpath,openal-soft/build
-    ./build/fuzz "build/Default HRTF.ghrtf" 1000
+    ./build/fuzz 1000
 
 clean:
     rm -rf build libgghrtf.a

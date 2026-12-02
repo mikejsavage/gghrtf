@@ -26,7 +26,6 @@ char const * const arrows[] = {
 };
 
 struct State {
-    gghContext data = {};
     gghSourceState hrtf = {};
     float angle = 0.0f;
     float phase = 0.0f;     /* tone phase, for a continuous sine */
@@ -53,7 +52,7 @@ void mixCallback(void *userdata, SDL_AudioStream *stream, int additionalAmount, 
     if(s.angle > 2.0f * std::numbers::pi_v<float>) s.angle -= 2.0f * std::numbers::pi_v<float>;
 
     std::vector<float> out(frames * 2);
-    ggh_binauralize(&s.data, &s.hrtf, source, in.data(), out.data(), frames);
+    ggh_binauralize(&s.hrtf, source, in.data(), frames, out.data());
     SDL_PutAudioStreamData(stream, out.data(), additionalAmount);
 }
 
@@ -62,30 +61,13 @@ void mixCallback(void *userdata, SDL_AudioStream *stream, int additionalAmount, 
 static volatile sig_atomic_t g_stop = 0;
 static void on_sigint(int) { g_stop = 1; }
 
-int main(int argc, char **argv)
+int main()
 {
     std::signal(SIGINT, on_sigint);
-    const char *hrtfPath = (argc > 1) ? argv[1] : "openal-soft/hrtf/Default HRTF.mhr";
     constexpr unsigned rate = 48000;
 
-    /* Load the GHRTF image; it must stay alive for the context's lifetime. */
-    std::ifstream file = std::ifstream{hrtfPath, std::ios::binary | std::ios::ate};
-    if(!file)
-    {
-        std::fprintf(stderr, "could not open %s\n", hrtfPath);
-        return EXIT_FAILURE;
-    }
-    std::vector<std::uint8_t> image(static_cast<std::size_t>(file.tellg()));
-    file.seekg(0);
-    file.read(reinterpret_cast<char*>(image.data()), image.size());
-
     State s;
-    if(!ggh_init(&s.data, image.data(), image.size()))
-    {
-        std::fprintf(stderr, "ggh_init failed\n");
-        return EXIT_FAILURE;
-    }
-    ggh_set_listener(&s.data, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f}, {0.0f, 1.0f, 0.0f});
+    ggh_set_listener({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f}, {0.0f, 1.0f, 0.0f});
 
     if(!SDL_Init(SDL_INIT_AUDIO))
     {
