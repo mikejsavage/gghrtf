@@ -5,8 +5,10 @@
  * library like gghrtf doesn't replicate). gghrtf uses a fresh per-source state for
  * each test, matching a fresh OpenAL device.
  *
- * Tests a random listener position + orientation and a random source position
- * (world space, 1 m away so OpenAL's distance gain is unity).
+ * Tests a random listener position + orientation and a sequence of source
+ * positions (world space, 1 m away so OpenAL's distance gain is unity). Each
+ * test renders several iterations with a moving source against a persistent ggh
+ * state, so the HRIR crossfade (and other per-source state) is exercised.
  *
  * Deterministic (fixed seed). Reports the error distribution.
  *
@@ -63,12 +65,13 @@ static gghVec3 orthonormal_up( gghVec3 forward ) {
 
 struct Pose {
 	gghVec3 listener_pos, forward, up;
-	gghVec3 source_pos;
 };
 
-/* Render one pose through both, with a fresh OpenAL device/context so no HRTF
- * state bleeds in. Returns the relative error (percent). */
-static double RenderOne( Pose const & p )
+/* Render a sequence of source positions (one per iteration) through both, with a
+ * fresh OpenAL device/context so no HRTF state bleeds in from other tests. The
+ * source keeps playing and the ggh state persists across iterations, so the
+ * HRIR crossfade path is exercised. Returns the relative error (percent). */
+static double RenderOne( Pose const & p, std::vector< gghVec3 > const & sources )
 {
 	auto *dev = g_loop( nullptr );
 	ALCint a[] = { ALC_FREQUENCY, rate, ALC_FORMAT_CHANNELS_SOFT, ALC_STEREO_SOFT,
@@ -93,30 +96,33 @@ static double RenderOne( Pose const & p )
 	ALuint src = 0;
 	alGenSources( 1, &src );
 	alSourcei( src, AL_SOURCE_RELATIVE, AL_FALSE );
-	alSourcei( src, AL_LOOPING, AL_FALSE );
+	alSourcei( src, AL_LOOPING, AL_TRUE );
 	alSourcei( src, AL_BUFFER, buf );
-	alSource3f( src, AL_POSITION, p.source_pos.x, p.source_pos.y, p.source_pos.z );
-
-	std::vector< float > soft = std::vector< float >( frames * 2 );
 	alSourcePlay( src );
-	g_rend( dev, soft.data(), frames );
-	alSourceStop( src );
 
-	ggh_set_listener( p.listener_pos, p.forward, p.up );
+	gghListener const listener = { p.listener_pos, p.forward, p.up };
 	gghSourceState state = {};
-	std::vector< float > mine = std::vector< float >( frames * 2 );
-	for( unsigned off = 0; off < frames; off += 64 ) {
-		unsigned const n = std::min( 64u, frames - off );
-		ggh_binauralize( &state, p.source_pos, in.data() + off, mine.data() + off * 2, n );
-	}
 
 	double se = 0.0, ref = 0.0;
-	for( unsigned i = 0; i < frames * 2; i++ ) {
-		double const diff = double( mine[ i ] ) - soft[ i ];
-		se += diff * diff;
-		ref += double( soft[ i ] ) * soft[ i ];
+	std::vector< float > soft = std::vector< float >( frames * 2 );
+	std::vector< float > mine = std::vector< float >( frames * 2 );
+	for( gghVec3 const & source : sources ) {
+		alSource3f( src, AL_POSITION, source.x, source.y, source.z );
+		g_rend( dev, soft.data(), frames );
+
+		for( unsigned off = 0; off < frames; off += 64 ) {
+			unsigned const n = std::min( 64u, frames - off );
+			ggh_binauralize( listener, &state, source, 1.0f, in.data() + off, n, mine.data() + off * 2 );
+		}
+
+		for( unsigned i = 0; i < frames * 2; i++ ) {
+			double const diff = double( mine[ i ] ) - soft[ i ];
+			se += diff * diff;
+			ref += double( soft[ i ] ) * soft[ i ];
+		}
 	}
 
+	alSourceStop( src );
 	alDeleteBuffers( 1, &buf );
 	alDeleteSources( 1, &src );
 	alcMakeContextCurrent( nullptr );
@@ -141,19 +147,28 @@ int main( int argc, char **argv ) {
 	std::mt19937 rng( 12345 );
 	std::uniform_real_distribution< float > box( -1.0f, 1.0f );
 
+	/* Iterations per test: a moving source across several mixes, so the HRIR
+	 * crossfade (and other per-source state) is exercised. */
+	constexpr unsigned iters = 4;
+
 	std::vector< float > errors;
 	double worstErr = 0;
 	Pose worst{};
+	std::vector< gghVec3 > worstSources;
 	for( unsigned t = 0; t < numTests; t++ ) {
 		Pose p;
 		p.listener_pos = { box( rng ), box( rng ), box( rng ) };
 		p.forward = random_unit( rng );
 		p.up = orthonormal_up( p.forward );
-		p.source_pos = sub( p.listener_pos, p.forward ); /* 1 m in front (world), unity gain */
 
-		double const err = RenderOne( p );
+		/* A sequence of source positions, each 1 m from the listener (unity gain). */
+		std::vector< gghVec3 > sources;
+		for( unsigned k = 0; k < iters; k++ )
+			sources.push_back( sub( p.listener_pos, random_unit( rng ) ) );
+
+		double const err = RenderOne( p, sources );
 		errors.push_back( err );
-		if( err > worstErr ) { worstErr = err; worst = p; }
+		if( err > worstErr ) { worstErr = err; worst = p; worstSources = sources; }
 	}
 
 	std::sort( errors.begin(), errors.end() );
@@ -166,8 +181,8 @@ int main( int argc, char **argv ) {
 		double(worst.listener_pos.x), double(worst.listener_pos.y), double(worst.listener_pos.z),
 		double(worst.forward.x), double(worst.forward.y), double(worst.forward.z),
 		double(worst.up.x), double(worst.up.y), double(worst.up.z) );
-	std::printf( "  source_pos=(%f %f %f)\n",
-		double(worst.source_pos.x), double(worst.source_pos.y), double(worst.source_pos.z) );
+	for( gghVec3 const & s : worstSources )
+		std::printf( "  source_pos=(%f %f %f)\n", double( s.x ), double( s.y ), double( s.z ) );
 	unsigned const buckets[] = { 1, 5, 10, 25, 50, 100, 1000 };
 	for( unsigned b = 0; b < sizeof( buckets ) / sizeof( buckets[ 0 ] ); b++ ) {
 		unsigned count = 0;
