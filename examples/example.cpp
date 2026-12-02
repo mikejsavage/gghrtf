@@ -18,6 +18,13 @@
 
 namespace {
 
+/* 8 compass arrows, starting at forward (up) and going clockwise:
+ * N, NE, E, SE, S, SW, W, NW. */
+char const * const arrows[] = {
+    "\u2B61", "\u2B67", "\u2B62", "\u2B68",
+    "\u2B63", "\u2B69", "\u2B60", "\u2B66",
+};
+
 struct State {
     gghContext data = {};
     gghSourceState hrtf = {};
@@ -36,6 +43,7 @@ void mixCallback(void *userdata, SDL_AudioStream *stream, int additionalAmount, 
     for(unsigned i = 0;i < frames;i++)
     {
         s.phase += 2.0f * std::numbers::pi_v<float> * 220.0f / rate;
+        if(s.phase >= 2.0f * std::numbers::pi_v<float>) s.phase -= 2.0f * std::numbers::pi_v<float>;
         in[i] = 0.5f * std::sin(s.phase);
     }
 
@@ -98,7 +106,13 @@ int main(int argc, char **argv)
     SDL_ResumeAudioStreamDevice(stream);
     while(!g_stop)
     {
+        /* Show the source direction as one of 8 arrows (up = forward). */
+        float const a = s.angle;
+        unsigned const sector = unsigned( a / ( std::numbers::pi_v<float> / 4.0f ) + 0.5f ) % 8;
+        std::printf( "\r  source %s    ", arrows[ sector ] );
+        std::fflush( stdout );
         SDL_Delay( 50 );
-	}
+    }
+    std::printf( "\n" );
     return EXIT_SUCCESS;
 }
