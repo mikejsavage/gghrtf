@@ -1,13 +1,16 @@
-/* Fuzz: random source directions, compare gghrtf vs OpenAL-soft loopback.
+/* Fuzz: random source/listener poses, compare gghrtf vs OpenAL-soft loopback.
  *
- * Each direction tears down and recreates the OpenAL device/context so the
- * device-level HRTF accumulator/history doesn't bleed between directions (an
- * OpenAL-ism a per-source library like gghrtf doesn't replicate). gghrtf uses a
- * fresh per-source state for each direction, matching a fresh OpenAL device.
+ * Each test tears down and recreates the OpenAL device/context so the device-level
+ * HRTF accumulator/history doesn't bleed between tests (an OpenAL-ism a per-source
+ * library like gghrtf doesn't replicate). gghrtf uses a fresh per-source state for
+ * each test, matching a fresh OpenAL device.
+ *
+ * Tests a random listener position + orientation and a random source position
+ * (world space, 1 m away so OpenAL's distance gain is unity).
  *
  * Deterministic (fixed seed). Reports the error distribution.
  *
- * Usage: fuzz <gghrtf-image.ghrft> [num-tests]
+ * Usage: fuzz [num-tests]
  */
 
 #define AL_ALEXT_PROTOTYPES
@@ -21,7 +24,6 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <fstream>
 #include <numbers>
 #include <random>
 #include <vector>
@@ -32,9 +34,41 @@ static LPALCRENDERSAMPLESSOFT g_rend = nullptr;
 static constexpr unsigned rate = 48000;
 static constexpr unsigned frames = 2048;
 
-/* Render one direction through both, with a fresh OpenAL device/context so no
- * HRTF state bleeds in. Returns the relative error (percent). */
-static double RenderOne( gghContext * data, gghVec3 pos )
+static float dot( gghVec3 a, gghVec3 b ) { return a.x*b.x + a.y*b.y + a.z*b.z; }
+static gghVec3 sub( gghVec3 a, gghVec3 b ) { return { a.x-b.x, a.y-b.y, a.z-b.z }; }
+static gghVec3 scale( gghVec3 v, float s ) { return { v.x*s, v.y*s, v.z*s }; }
+static float len( gghVec3 v ) { return std::sqrt( dot( v, v ) ); }
+static gghVec3 normalize( gghVec3 v ) { float const l = len( v ); return ( l > 0.0f ) ? scale( v, 1.0f/l ) : v; }
+
+/* Uniform random unit vector. */
+static gghVec3 random_unit( std::mt19937 & rng ) {
+	std::uniform_real_distribution< float > cosEl( -1.0f, 1.0f );
+	std::uniform_real_distribution< float > azDist( -std::numbers::pi_v< float >,
+		std::numbers::pi_v< float > );
+	float const el = std::asin( cosEl( rng ) );
+	float const az = azDist( rng );
+	return { std::cos( el ) * std::sin( az ), std::sin( el ), -std::cos( el ) * std::cos( az ) };
+}
+
+/* An up vector orthonormal to forward. */
+static gghVec3 orthonormal_up( gghVec3 forward ) {
+	gghVec3 const worldup = { 0.0f, 1.0f, 0.0f };
+	gghVec3 up = normalize( sub( worldup, scale( forward, dot( worldup, forward ) ) ) );
+	if( len( up ) < 0.5f ) {
+		gghVec3 const alt = { 1.0f, 0.0f, 0.0f };
+		up = normalize( sub( alt, scale( forward, dot( alt, forward ) ) ) );
+	}
+	return up;
+}
+
+struct Pose {
+	gghVec3 listener_pos, forward, up;
+	gghVec3 source_pos;
+};
+
+/* Render one pose through both, with a fresh OpenAL device/context so no HRTF
+ * state bleeds in. Returns the relative error (percent). */
+static double RenderOne( Pose const & p )
 {
 	auto *dev = g_loop( nullptr );
 	ALCint a[] = { ALC_FREQUENCY, rate, ALC_FORMAT_CHANNELS_SOFT, ALC_STEREO_SOFT,
@@ -42,6 +76,10 @@ static double RenderOne( gghContext * data, gghVec3 pos )
 		ALC_MONO_SOURCES, 4, 0 };
 	auto *context = alcCreateContext( dev, a );
 	alcMakeContextCurrent( context );
+
+	alListener3f( AL_POSITION, p.listener_pos.x, p.listener_pos.y, p.listener_pos.z );
+	ALfloat const orient[] = { p.forward.x, p.forward.y, p.forward.z, p.up.x, p.up.y, p.up.z };
+	alListenerfv( AL_ORIENTATION, orient );
 
 	std::vector< float > in = std::vector< float >( frames );
 	for( unsigned i = 0; i < frames; i++ ) {
@@ -54,21 +92,22 @@ static double RenderOne( gghContext * data, gghVec3 pos )
 
 	ALuint src = 0;
 	alGenSources( 1, &src );
-	alSourcei( src, AL_SOURCE_RELATIVE, AL_TRUE );
+	alSourcei( src, AL_SOURCE_RELATIVE, AL_FALSE );
 	alSourcei( src, AL_LOOPING, AL_FALSE );
 	alSourcei( src, AL_BUFFER, buf );
-	alSource3f( src, AL_POSITION, pos.x, pos.y, pos.z );
+	alSource3f( src, AL_POSITION, p.source_pos.x, p.source_pos.y, p.source_pos.z );
 
 	std::vector< float > soft = std::vector< float >( frames * 2 );
 	alSourcePlay( src );
 	g_rend( dev, soft.data(), frames );
 	alSourceStop( src );
 
+	ggh_set_listener( p.listener_pos, p.forward, p.up );
 	gghSourceState state = {};
 	std::vector< float > mine = std::vector< float >( frames * 2 );
 	for( unsigned off = 0; off < frames; off += 64 ) {
 		unsigned const n = std::min( 64u, frames - off );
-		ggh_binauralize( data, &state, pos, in.data() + off, mine.data() + off * 2, n );
+		ggh_binauralize( &state, p.source_pos, in.data() + off, mine.data() + off * 2, n );
 	}
 
 	double se = 0.0, ref = 0.0;
@@ -88,11 +127,7 @@ static double RenderOne( gghContext * data, gghVec3 pos )
 }
 
 int main( int argc, char **argv ) {
-	if( argc < 2 ) {
-		std::fprintf( stderr, "usage: %s <gghrtf-image.ghrft> [num-tests]\n", argv[ 0 ] );
-		return 2;
-	}
-	unsigned const numTests = ( argc > 2 ) ? std::strtoul( argv[ 2 ], nullptr, 10 ) : 200;
+	unsigned const numTests = ( argc > 1 ) ? std::strtoul( argv[ 1 ], nullptr, 10 ) : 200;
 
 	auto *d = alcOpenDevice( nullptr );
 	g_loop = (LPALCLOOPBACKOPENDEVICESOFT)alcGetProcAddress( d, "alcLoopbackOpenDeviceSOFT" );
@@ -103,36 +138,22 @@ int main( int argc, char **argv ) {
 		return 1;
 	}
 
-	std::ifstream img = std::ifstream{ argv[ 1 ], std::ios::binary | std::ios::ate };
-	std::vector< std::uint8_t > image( static_cast< std::size_t >( img.tellg() ) );
-	img.seekg( 0 );
-	img.read( reinterpret_cast< char * >( image.data() ), image.size() );
-
-	gghContext data = {};
-	if( !ggh_init( &data, image.data(), image.size() ) ) {
-		std::fprintf( stderr, "ggh_init failed\n" );
-		return 1;
-	}
-	ggh_set_listener( &data, { 0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, -1.0f },
-		{ 0.0f, 1.0f, 0.0f } );
-
 	std::mt19937 rng( 12345 );
-	std::uniform_real_distribution< float > cosEl( -1.0f, 1.0f );
-	std::uniform_real_distribution< float > azDist( -std::numbers::pi_v< float >,
-		std::numbers::pi_v< float > );
+	std::uniform_real_distribution< float > box( -1.0f, 1.0f );
 
 	std::vector< float > errors;
-	float worstEl = 0, worstAz = 0;
 	double worstErr = 0;
+	Pose worst{};
 	for( unsigned t = 0; t < numTests; t++ ) {
-		float const el = std::asin( cosEl( rng ) );
-		float const az = azDist( rng );
-		gghVec3 const pos = { std::cos( el ) * std::sin( az ),
-			std::sin( el ), -std::cos( el ) * std::cos( az ) };
+		Pose p;
+		p.listener_pos = { box( rng ), box( rng ), box( rng ) };
+		p.forward = random_unit( rng );
+		p.up = orthonormal_up( p.forward );
+		p.source_pos = sub( p.listener_pos, p.forward ); /* 1 m in front (world), unity gain */
 
-		double const err = RenderOne( &data, pos );
+		double const err = RenderOne( p );
 		errors.push_back( err );
-		if( err > worstErr ) { worstErr = err; worstEl = el; worstAz = az; }
+		if( err > worstErr ) { worstErr = err; worst = p; }
 	}
 
 	std::sort( errors.begin(), errors.end() );
@@ -140,7 +161,13 @@ int main( int argc, char **argv ) {
 		errors.size(), errors.front(), errors[ errors.size() / 2 ],
 		errors[ errors.size() * 9 / 10 ], errors[ errors.size() * 99 / 100 ],
 		errors.back() );
-	std::printf( "worst: el=%f az=%f err=%.2f%%\n", double( worstEl ), double( worstAz ), worstErr );
+	std::printf( "worst: err=%.2f%%\n", worstErr );
+	std::printf( "  listener_pos=(%f %f %f) forward=(%f %f %f) up=(%f %f %f)\n",
+		double(worst.listener_pos.x), double(worst.listener_pos.y), double(worst.listener_pos.z),
+		double(worst.forward.x), double(worst.forward.y), double(worst.forward.z),
+		double(worst.up.x), double(worst.up.y), double(worst.up.z) );
+	std::printf( "  source_pos=(%f %f %f)\n",
+		double(worst.source_pos.x), double(worst.source_pos.y), double(worst.source_pos.z) );
 	unsigned const buckets[] = { 1, 5, 10, 25, 50, 100, 1000 };
 	for( unsigned b = 0; b < sizeof( buckets ) / sizeof( buckets[ 0 ] ); b++ ) {
 		unsigned count = 0;
