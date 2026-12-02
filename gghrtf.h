@@ -4,7 +4,6 @@
 #include <stdint.h>
 
 struct gghVec3 { float x, y, z; };
-struct gghStereoSample { float l, r; };
 template< typename T > struct gghSpan { T * ptr; size_t n; };
 
 constexpr size_t GGHRTF_MAX_HRIR_SIZE = 128;
@@ -34,9 +33,13 @@ struct gghSourceState {
 
 	// Switching filters abruptly causes clicking artifacts, so we blend between the previous and
 	// current filters
+	struct Prev {
+		float hrir[ GGHRTF_MAX_HRIR_SIZE ];
+		uint8_t delay;
+	};
+
 	bool has_prev;
-	gghStereoSample prev_hrir[ GGHRTF_MAX_HRIR_SIZE ];
-	uint8_t prev_delay_l, prev_delay_r;
+	Prev prev_l, prev_r;
 };
 
 bool ggh_init( gghContext * ctx, const void * data, size_t size );

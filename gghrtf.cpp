@@ -6,15 +6,13 @@
 #include <stdint.h>
 #include <string.h>
 
-static constexpr float DelayScale = 0.25f; // convert 6.2 fixed to float
-
-template< typename T, size_t N >
-static size_t array_size( const T ( &xs )[ N ] ) { return N; }
+template< typename T, typename M, size_t N >
+constexpr size_t array_size( const M( T::* )[ N ] ) { return N; }
 
 static constexpr float PI = float( M_PI );
 static constexpr float InvPI = float( 1.0 / M_PI );
 
-struct gghStereoDelay { uint8_t l, r; };
+struct gghDelays { uint8_t l, r; };
 
 static gghVec3 operator-( gghVec3 lhs, gghVec3 rhs ) {
 	return { lhs.x - rhs.x, lhs.y - rhs.y, lhs.z - rhs.z };
@@ -83,15 +81,18 @@ static gghIndexAndBlend azimuth_index( size_t n, float azimuth ) {
 	return b;
 }
 
-static float blend( const gghContext & ctx, size_t ir_base, size_t az_count, size_t azimuth_offset, float weight, gghStereoSample ( &blended )[ GGHRTF_MAX_HRIR_SIZE ], float gghStereoSample::* ear ) {
-	size_t const idx = ir_base + azimuth_offset % az_count;
+static float blend( const gghContext & ctx, size_t ir_base, size_t az_count, size_t azimuth_offset, float weight, float * out ) {
+	constexpr float DelayScale = 0.25f; // convert 6.2 fixed to float
+
+	size_t idx = ir_base + azimuth_offset % az_count;
 	const float * hrir = &ctx.taps.ptr[ idx * ctx.taps_per_hrir ];
-	for( size_t i = 0; i < ctx.taps_per_hrir; i++ )
-		blended[ i ].*ear += hrir[ i ] * weight;
+	for( size_t i = 0; i < ctx.taps_per_hrir; i++ ) {
+		out[ i ] += hrir[ i ] * weight;
+	}
 	return ctx.delays.ptr[ idx ] * DelayScale * weight;
 }
 
-static gghStereoDelay bilerp_hrir( const gghContext & ctx, float elevation, float azimuth, gghStereoSample ( &hrir )[ GGHRTF_MAX_HRIR_SIZE ] ) {
+static gghDelays bilerp_hrir( const gghContext & ctx, float elevation, float azimuth, float ( &hrir_l )[ GGHRTF_MAX_HRIR_SIZE ], float ( &hrir_r )[ GGHRTF_MAX_HRIR_SIZE ] ) {
 	gghIndexAndBlend elev0 = elevation_index( ctx.azimuths_per_elevation.n, elevation );
 	size_t elev1 = min2( elev0.idx + 1, ctx.azimuths_per_elevation.n - 1 );
 
@@ -110,20 +111,21 @@ static gghStereoDelay bilerp_hrir( const gghContext & ctx, float elevation, floa
 	gghIndexAndBlend az1R = { ( azcount1 - az1L.idx ) % azcount1, az1L.t };
 
 	for( size_t i = 0; i < GGHRTF_MAX_HRIR_SIZE; i++ ) {
-		hrir[ i ] = { 0.0f, 0.0f };
+		hrir_l[ i ] = 0.0f;
+		hrir_r[ i ] = 0.0f;
 	}
 
 	float left_delay = 0.0f;
-	left_delay += blend( ctx, ir0, azcount0, az0L.idx,     ( 1.0f - elev0.t ) * ( 1.0f - az0L.t ), hrir, &gghStereoSample::l );
-	left_delay += blend( ctx, ir0, azcount0, az0L.idx + 1, ( 1.0f - elev0.t ) * (        az0L.t ), hrir, &gghStereoSample::l );
-	left_delay += blend( ctx, ir1, azcount1, az1L.idx,     (        elev0.t ) * ( 1.0f - az1L.t ), hrir, &gghStereoSample::l );
-	left_delay += blend( ctx, ir1, azcount1, az1L.idx + 1, (        elev0.t ) * (        az1L.t ), hrir, &gghStereoSample::l );
+	left_delay += blend( ctx, ir0, azcount0, az0L.idx,     ( 1.0f - elev0.t ) * ( 1.0f - az0L.t ), hrir_l );
+	left_delay += blend( ctx, ir0, azcount0, az0L.idx + 1, ( 1.0f - elev0.t ) * (        az0L.t ), hrir_l );
+	left_delay += blend( ctx, ir1, azcount1, az1L.idx,     (        elev0.t ) * ( 1.0f - az1L.t ), hrir_l );
+	left_delay += blend( ctx, ir1, azcount1, az1L.idx + 1, (        elev0.t ) * (        az1L.t ), hrir_l );
 
 	float right_delay = 0.0f;
-	right_delay += blend( ctx, ir0, azcount0, az0R.idx,                ( 1.0f - elev0.t ) * ( 1.0f - az0R.t ), hrir, &gghStereoSample::r );
-	right_delay += blend( ctx, ir0, azcount0, az0R.idx + azcount0 - 1, ( 1.0f - elev0.t ) * ( az0R.t ),        hrir, &gghStereoSample::r );
-	right_delay += blend( ctx, ir1, azcount1, az1R.idx,                (        elev0.t ) * ( 1.0f - az1R.t ), hrir, &gghStereoSample::r );
-	right_delay += blend( ctx, ir1, azcount1, az1R.idx + azcount1 - 1, (        elev0.t ) * ( az1R.t ),        hrir, &gghStereoSample::r );
+	right_delay += blend( ctx, ir0, azcount0, az0R.idx,                ( 1.0f - elev0.t ) * ( 1.0f - az0R.t ), hrir_r );
+	right_delay += blend( ctx, ir0, azcount0, az0R.idx + azcount0 - 1, ( 1.0f - elev0.t ) * ( az0R.t ),        hrir_r );
+	right_delay += blend( ctx, ir1, azcount1, az1R.idx,                (        elev0.t ) * ( 1.0f - az1R.t ), hrir_r );
+	right_delay += blend( ctx, ir1, azcount1, az1R.idx + azcount1 - 1, (        elev0.t ) * ( az1R.t ),        hrir_r );
 
 	return { uint8_t( roundf( left_delay ) ), uint8_t( roundf( right_delay ) ) };
 }
@@ -164,11 +166,10 @@ void ggh_set_listener( gghContext * ctx, gghVec3 pos, gghVec3 forward, gghVec3 u
 	ctx->listener.up = up;
 }
 
-static gghStereoSample convolve( const gghStereoSample * hrir, size_t taps, const float * history, size_t history_size, size_t lb, size_t rb ) {
-	gghStereoSample out = { 0.0f, 0.0f };
+static float convolve( const float * hrir, size_t taps, const float * history, size_t history_size, size_t read_pos ) {
+	float out = 0.0f;
 	for( size_t j = 0; j < taps; j++ ) {
-		out.l += hrir[ j ].l * history[ ( lb - j ) % history_size ];
-		out.r += hrir[ j ].r * history[ ( rb - j ) % history_size ];
+		out += hrir[ j ] * history[ ( read_pos - j ) % history_size ];
 	}
 	return out;
 }
@@ -186,38 +187,44 @@ void ggh_binauralize(
 	float y =  dot( to_source, ctx->listener.up );
 	float z = -dot( to_source, ctx->listener.forward );
 
-	gghStereoSample hrir[ GGHRTF_MAX_HRIR_SIZE ];
-	gghStereoDelay delays = bilerp_hrir( *ctx, asinf( clamp11( y ) ), atan2f( x, -z ), hrir );
+	float hrir_l[ GGHRTF_MAX_HRIR_SIZE ];
+	float hrir_r[ GGHRTF_MAX_HRIR_SIZE ];
+	gghDelays delays = bilerp_hrir( *ctx, asinf( clamp11( y ) ), atan2f( x, -z ), hrir_l, hrir_r );
 	size_t taps = ctx->taps_per_hrir;
 
 	// Abruptly switching filters causes audible clicking, so blend the previous and current filters
 	// over (up to) 64 samples
-	size_t fademix = 0;
-	if( state->has_prev && ( state->prev_delay_l != delays.l || state->prev_delay_r != delays.r || memcmp( state->prev_hrir, hrir, sizeof( hrir ) ) != 0 ) ) {
-		fademix = min2( num_frames, size_t( 64 ) );
+	size_t blend_samples = 0;
+	if( state->has_prev ) {
+		bool differs = state->prev_l.delay != delays.l || state->prev_r.delay != delays.r;
+		differs = differs || memcmp( state->prev_l.hrir, hrir_l, ctx->taps_per_hrir * sizeof( float ) ) != 0;
+		differs = differs || memcmp( state->prev_r.hrir, hrir_r, ctx->taps_per_hrir * sizeof( float ) ) != 0;
+		blend_samples = differs ? min2( num_frames, size_t( 64 ) ) : 0;
 	}
 
-	size_t w = state->cursor;
-	size_t history_size = array_size( state->history );
+	size_t c = state->cursor;
+	constexpr size_t history_size = array_size( &gghSourceState::history );
 	for( size_t i = 0; i < num_frames; i++ ) {
-		state->history[ w % history_size ] = in_mono[ i ];
+		state->history[ c % history_size ] = in_mono[ i ];
 
-		gghStereoSample n = convolve( hrir, taps, state->history, history_size, w - delays.l, w - delays.r );
-		if( i < fademix ) {
-			gghStereoSample o = convolve( state->prev_hrir, taps, state->history, history_size, w - state->prev_delay_l, w - state->prev_delay_r );
-			float t = float( i + 1 ) / float( fademix );
-			n.l = lerp( o.l, t, n.l );
-			n.r = lerp( o.r, t, n.r );
+		float l = convolve( hrir_l, taps, state->history, history_size, c - delays.l );
+		float r = convolve( hrir_r, taps, state->history, history_size, c - delays.r );
+
+		if( i < blend_samples ) {
+			float t = float( i + 1 ) / float( blend_samples );
+			l = lerp( convolve( state->prev_l.hrir, taps, state->history, history_size, c - state->prev_l.delay ), t, l );
+			r = lerp( convolve( state->prev_r.hrir, taps, state->history, history_size, c - state->prev_r.delay ), t, r );
 		}
 
-		out_stereo[ i * 2 + 0 ] = n.l;
-		out_stereo[ i * 2 + 1 ] = n.r;
-		w = ( w + 1 ) % history_size;
+		out_stereo[ i * 2 + 0 ] = l;
+		out_stereo[ i * 2 + 1 ] = r;
+		c = ( c + 1 ) % history_size;
 	}
-	state->cursor = w;
+	state->cursor = c;
 
 	state->has_prev = true;
-	memcpy( state->prev_hrir, hrir, sizeof( hrir ) );
-	state->prev_delay_l = delays.l;
-	state->prev_delay_r = delays.r;
+	memcpy( state->prev_l.hrir, hrir_l, ctx->taps_per_hrir * sizeof( float ) );
+	memcpy( state->prev_r.hrir, hrir_r, ctx->taps_per_hrir * sizeof( float ) );
+	state->prev_l.delay = delays.l;
+	state->prev_r.delay = delays.r;
 }
