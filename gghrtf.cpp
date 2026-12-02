@@ -149,7 +149,7 @@ static float convolve( const gghHRIR * hrir, const float * history, size_t histo
 	return out;
 }
 
-void ggh_binauralize( gghSourceState * state, gghVec3 source_pos, const float * in_mono, size_t num_frames, float * out_stereo ) {
+void ggh_binauralize( gghSourceState * state, gghVec3 source_pos, const float * mono, size_t num_frames, float * stereo ) {
 	if( num_frames == 0 )
 		return;
 
@@ -172,7 +172,9 @@ void ggh_binauralize( gghSourceState * state, gghVec3 source_pos, const float * 
 	size_t w = state->cursor;
 	size_t history_size = sizeof( state->history ) / sizeof( state->history[ 0 ] );
 	for( size_t i = 0; i < num_frames; i++ ) {
-		state->history[ w % history_size ] = in_mono[ i ];
+		// Keep a ring buffer of historical input samples. Convolution needs the previous
+		// filter-size samples, plus however many samples were delayed by the ITD.
+		state->history[ w % history_size ] = mono[ i ];
 
 		float l = convolve( &hrir_l, state->history, history_size, w - hrir_l.delay );
 		float r = convolve( &hrir_r, state->history, history_size, w - hrir_r.delay );
@@ -182,8 +184,8 @@ void ggh_binauralize( gghSourceState * state, gghVec3 source_pos, const float * 
 			r = lerp( convolve( &state->prev_r, state->history, history_size, w - state->prev_r.delay ), t, r );
 		}
 
-		out_stereo[ i * 2 + 0 ] = l;
-		out_stereo[ i * 2 + 1 ] = r;
+		stereo[ i * 2 + 0 ] = l;
+		stereo[ i * 2 + 1 ] = r;
 		w = ( w + 1 ) % history_size;
 	}
 	state->cursor = w;
