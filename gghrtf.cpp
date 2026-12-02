@@ -88,7 +88,7 @@ static float blend( size_t ir_base, size_t az_count, size_t azimuth_offset, floa
 	constexpr float Dequantize = 1.0f / 32767.0f; // s16 -> [-1-eps, 1]
 
 	size_t idx = ir_base + azimuth_offset % az_count;
-	gghHRIR16 const * src = &hrirs[ idx ];
+	const gghHRIR16 * src = &hrirs[ idx ];
 	for( size_t i = 0; i < array_size( out->taps ); i++ ) {
 		out->taps[ i ] += src->taps[ i ] * ( Dequantize * weight );
 	}
@@ -170,7 +170,7 @@ void ggh_binauralize( const gghListener & listener, gghSourceState * state, gghV
 		float l = convolve( &hrir_l, state->history, history_size, w - hrir_l.delay );
 		float r = convolve( &hrir_r, state->history, history_size, w - hrir_r.delay );
 		if( i < blend_samples ) {
-			float const t = float( i + 1 ) / float( blend_samples );
+			float t = float( i ) / float( blend_samples );
 			l = lerp( convolve( &state->prev_l, state->history, history_size, w - state->prev_l.delay ), t, l );
 			r = lerp( convolve( &state->prev_r, state->history, history_size, w - state->prev_r.delay ), t, r );
 		}
