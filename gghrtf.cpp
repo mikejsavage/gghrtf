@@ -57,15 +57,6 @@ static float lerp( float a, float t, float b ) {
 	return a * ( 1.0f - t ) + b * t;
 }
 
-static struct {
-	gghVec3 pos;
-	gghVec3 forward, up;
-} listener;
-
-void ggh_set_listener( gghVec3 pos, gghVec3 forward, gghVec3 up ) {
-	listener = { pos, forward, up };
-}
-
 struct gghIndexAndBlend {
 	size_t idx;
 	float t;
@@ -149,7 +140,7 @@ static float convolve( const gghHRIR * hrir, const float * history, size_t histo
 	return out;
 }
 
-void ggh_binauralize( gghSourceState * state, gghVec3 source_pos, const float * mono, size_t num_frames, float * stereo ) {
+void ggh_binauralize( const gghListener & listener, gghSourceState * state, gghVec3 source_pos, float gain, const float * mono, size_t num_frames, float * stereo ) {
 	if( num_frames == 0 )
 		return;
 
@@ -165,7 +156,7 @@ void ggh_binauralize( gghSourceState * state, gghVec3 source_pos, const float * 
 	// Abruptly switching filters causes audible clicking, so blend the previous and current filters
 	// over (up to) 64 samples
 	size_t blend_samples = 0;
-	if( state->has_prev && ( hrir_l != state->prev_l || hrir_r != state->prev_r ) ) {
+	if( state->has_prev && ( hrir_l != state->prev_l || hrir_r != state->prev_r || gain != state->prev_gain ) ) {
 		blend_samples = min2( num_frames, size_t( 64 ) );
 	}
 
@@ -173,7 +164,7 @@ void ggh_binauralize( gghSourceState * state, gghVec3 source_pos, const float * 
 	size_t history_size = sizeof( state->history ) / sizeof( state->history[ 0 ] );
 	for( size_t i = 0; i < num_frames; i++ ) {
 		// Keep a ring buffer of historical input samples. Convolution needs the previous
-		// filter-size samples, plus however many samples were delayed by the ITD.
+		// filter-size samples, plus however many samples were delayed by the ITD
 		state->history[ w % history_size ] = mono[ i ];
 
 		float l = convolve( &hrir_l, state->history, history_size, w - hrir_l.delay );
@@ -193,4 +184,5 @@ void ggh_binauralize( gghSourceState * state, gghVec3 source_pos, const float * 
 	state->has_prev = true;
 	state->prev_l = hrir_l;
 	state->prev_r = hrir_r;
+	state->prev_gain = gain;
 }

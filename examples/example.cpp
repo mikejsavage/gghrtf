@@ -52,7 +52,8 @@ void mixCallback(void *userdata, SDL_AudioStream *stream, int additionalAmount, 
     if(s.angle > 2.0f * std::numbers::pi_v<float>) s.angle -= 2.0f * std::numbers::pi_v<float>;
 
     std::vector<float> out(frames * 2);
-    ggh_binauralize(&s.hrtf, source, in.data(), frames, out.data());
+    gghListener const listener = {{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f}, {0.0f, 1.0f, 0.0f}};
+    ggh_binauralize(listener, &s.hrtf, source, 1.0f, in.data(), frames, out.data());
     SDL_PutAudioStreamData(stream, out.data(), additionalAmount);
 }
 
@@ -67,7 +68,6 @@ int main()
     constexpr unsigned rate = 48000;
 
     State s;
-    ggh_set_listener({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f}, {0.0f, 1.0f, 0.0f});
 
     if(!SDL_Init(SDL_INIT_AUDIO))
     {
