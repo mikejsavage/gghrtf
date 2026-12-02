@@ -6,6 +6,7 @@
 #include <SDL3/SDL.h>
 
 #include <cmath>
+#include <csignal>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -50,8 +51,12 @@ void mixCallback(void *userdata, SDL_AudioStream *stream, int additionalAmount, 
 
 } /* namespace */
 
+static volatile sig_atomic_t g_stop = 0;
+static void on_sigint(int) { g_stop = 1; }
+
 int main(int argc, char **argv)
 {
+    std::signal(SIGINT, on_sigint);
     const char *hrtfPath = (argc > 1) ? argv[1] : "openal-soft/hrtf/Default HRTF.mhr";
     constexpr unsigned rate = 48000;
 
@@ -91,6 +96,9 @@ int main(int argc, char **argv)
 
     std::printf("playing (source circles the listener). Ctrl+C to stop.\n");
     SDL_ResumeAudioStreamDevice(stream);
-    SDL_WaitEvent(nullptr); /* run until quit */
+    while(!g_stop)
+    {
+        SDL_Delay( 50 );
+	}
     return EXIT_SUCCESS;
 }
