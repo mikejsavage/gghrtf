@@ -6,7 +6,7 @@ build: data
     ar rcs libgghrtf.a build/gghrtf.o
 
 data: converter
-    build/mhr2ghrft "openal-soft/hrtf/Default HRTF.mhr" "build/gghrtf_data.h"
+    build/mhr2ghrft "openal-soft/hrtf/Default HRTF.mhr" 48000 > "build/gghrtf_data.h"
 
 converter:
     @mkdir -p build

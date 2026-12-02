@@ -27,3 +27,4 @@ struct gghListener {
 
 void ggh_binauralize( const gghListener & listener, gghSourceState * state, gghVec3 source_pos, float gain,
 	const float * mono, size_t num_frames, float * stereo );
+uint32_t ggh_sample_rate();

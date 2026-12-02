@@ -186,3 +186,7 @@ void ggh_binauralize( const gghListener & listener, gghSourceState * state, gghV
 	state->prev_r = hrir_r;
 	state->prev_gain = gain;
 }
+
+uint32_t ggh_sample_rate() {
+	return sample_rate;
+}
