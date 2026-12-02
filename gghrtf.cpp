@@ -89,7 +89,7 @@ static gghIndexAndBlend azimuth_index( size_t n, float azimuth ) {
 }
 
 static bool operator!=( const gghHRIR & a, const gghHRIR & b ) {
-	return a.delay == b.delay && memcmp( a.taps, b.taps, sizeof( a.taps ) ) == 0;
+	return a.delay != b.delay || memcmp( a.taps, b.taps, sizeof( a.taps ) ) != 0;
 }
 
 static float blend( size_t ir_base, size_t az_count, size_t azimuth_offset, float weight, gghHRIR * out ) {
