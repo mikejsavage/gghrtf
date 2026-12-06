@@ -8,6 +8,10 @@ build: data
 data: converter
     build/mhr2ghrft "openal-soft/hrtf/Default HRTF.mhr" 48000 > "build/gghrtf_data.h"
 
+release_data: converter
+    build/mhr2ghrft "openal-soft/hrtf/Default HRTF.mhr" > gghrtf_data_44100Hz.h
+    build/mhr2ghrft "openal-soft/hrtf/Default HRTF.mhr" 48000 > gghrtf_data_44100Hz.h
+
 converter:
     @mkdir -p build
     g++ -o build/mhr2ghrft {{cxxflags}} tools/mhr2ghrft.cpp
