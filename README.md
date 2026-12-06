@@ -34,9 +34,9 @@ gghSourceState source_state = { };
 gghVec3 source_pos = { 1, 0, 0 };
 float gain = 1.0f;
 
-const float * mono = ...;
+const float * mono = ...; // float[ num_frames ]
 size_t num_frames = ...;
-float * stereo = ...; // float[ num_frames * 2 ];
+float * stereo = ...; // float[ num_frames * 2 ]
 
 ggh_binauralize( listener, &source_state, source_pos, gain, mono, num_frames, stereo );
 ```
