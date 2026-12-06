@@ -145,8 +145,8 @@ static void bilerp_hrir( float elevation, float azimuth, gghHRIR * l, gghHRIR * 
 // Accumulates the convolution between the input and HRIR for a single input sample
 static void convolve( gghSourceState * s, const gghHRIR & l, const gghHRIR & r, size_t w, float sl, float sr ) {
 	for( size_t j = 0; j < array_size( l.taps ); j++ ) {
-		s->accum_l[ ( w + j ) & 63 ] += l.taps[ j ] * sl;
-		s->accum_r[ ( w + j ) & 63 ] += r.taps[ j ] * sr;
+		ring( s->accum_l, w + j ) += l.taps[ j ] * sl;
+		ring( s->accum_r, w + j ) += r.taps[ j ] * sr;
 	}
 }
 
