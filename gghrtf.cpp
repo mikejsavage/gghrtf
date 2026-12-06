@@ -98,7 +98,7 @@ static bool operator!=( const gghHRIR & a, const gghHRIR & b ) {
 }
 
 static float blend( size_t ir_base, size_t az_count, size_t azimuth_offset, float weight, gghHRIR * out ) {
-	constexpr float Dequantize = 1.0f / 32767.0f; // s16 -> [-1-eps, 1]
+	constexpr float Dequantize = 1.0f / float( INT16_MAX ); // s16 -> [-1-eps, 1]
 
 	size_t idx = ir_base + azimuth_offset % az_count;
 	const gghHRIR16 * src = &hrirs[ idx ];
