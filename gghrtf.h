@@ -12,8 +12,9 @@ struct gghHRIR {
 // You should treat it as opaque and initialize it to zero for new sources
 struct gghSourceState {
 	float input_history[ 64 ];
-	float accum_l[ 128 ];
-	float accum_r[ 128 ];
+	float accum_l[ 64 ];
+	float accum_r[ 64 ];
+	size_t ring_cursor;
 
 	bool has_prev;
 	gghHRIR old_l, old_r, cur_l, cur_r;
