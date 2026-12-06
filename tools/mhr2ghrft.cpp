@@ -226,7 +226,6 @@ int main( int argc, char **argv ) {
 	std::printf( "#pragma once\n" );
 	std::printf( "#include <stdint.h>\n" );
 	std::printf( "#include \"gghrtf.h\"\n\n" );
-	std::printf( "template< typename T, typename M, size_t N > constexpr size_t array_size( const M ( T::* )[ N ] ) { return N; }\n" );
 	std::printf( "struct gghHRIR16 { int16_t taps[ array_size( &gghHRIR::taps ) ]; uint8_t delay; };\n" );
 	std::printf( "static constexpr uint32_t sample_rate = %u;\n\n", outRate );
 

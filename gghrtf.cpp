@@ -1,10 +1,17 @@
 #include "gghrtf.h"
-#include "gghrtf_data.h"
 
 #include <math.h>
 #include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
+
+template< typename T, size_t N >
+constexpr size_t array_size( const T ( & )[ N ] ) { return N; }
+
+template< typename T, typename M, size_t N >
+constexpr size_t array_size( const M ( T::* )[ N ] ) { return N; }
+
+#include "gghrtf_data.h"
 
 static constexpr float PI = float( M_PI );
 static constexpr float InvPI = float( 1.0 / M_PI );
@@ -12,9 +19,6 @@ static constexpr float InvPI = float( 1.0 / M_PI );
 static constexpr float DelayScale = 0.25f; // Convert 6.2 fixed to float
 static constexpr size_t kMaxDelay = 256 * DelayScale;
 static_assert( array_size( &gghSourceState::input_history ) == kMaxDelay );
-
-template< typename T, size_t N >
-constexpr size_t array_size( const T ( & )[ N ] ) { return N; }
 
 static gghVec3 operator-( gghVec3 lhs, gghVec3 rhs ) {
 	return { lhs.x - rhs.x, lhs.y - rhs.y, lhs.z - rhs.z };
