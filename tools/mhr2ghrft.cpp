@@ -230,17 +230,35 @@ int main( int argc, char **argv ) {
 	std::printf( "struct gghHRIR16 { int16_t taps[ array_size( &gghHRIR::taps ) ]; uint8_t delay; };\n" );
 	std::printf( "static constexpr uint32_t sample_rate = %u;\n\n", outRate );
 
-	std::printf( "static constexpr uint16_t azimuths_per_elevation[] = {\n" );
-	for( size_t i = 0; i < azimuths.size(); i++ )
-		std::printf( "%u%s%s", azimuths[ i ], ( i + 1 < azimuths.size() ? "," : "" ), ( ( i % 32 == 31 ) ? "\n" : " " ) );
-	std::printf( "\n};\n\n" );
+	std::printf( "static constexpr struct { uint16_t azimuths; uint16_t base_hrir; } elevations[] = {\n" );
+	size_t base = 0;
+	for( size_t i = 0; i < azimuths.size(); i++ ) {
+		std::printf( "\t{ %u, %zu },\n", azimuths[ i ], base );
+		base += azimuths[ i ];
+	}
+	std::printf( "};\n\n" );
+
+	/* Rotate each elevation's HRIRs by half its azimuth count, so the runtime
+	 * azimuth_index can use the simpler [0,1] mapping (azimuth 0 -> index 0).
+	 * new[i] = old[(i + n/2) % n]. */
+	std::vector< size_t > perm( irTotal );
+	{
+		size_t b = 0;
+		for( size_t e = 0; e < azimuths.size(); e++ ) {
+			size_t const n = azimuths[ e ];
+			for( size_t i = 0; i < n; i++ )
+				perm[ b + i ] = b + ( i + n / 2 ) % n;
+			b += n;
+		}
+	}
 
 	std::printf( "static constexpr gghHRIR16 hrirs[] = {\n" );
 	for( size_t i = 0; i < irTotal; i++ ) {
+		size_t const s = perm[ i ];
 		std::printf( "  { { " );
 		for( size_t j = 0; j < irSize; j++ )
-			std::printf( "%d%s ", taps16[ i * irSize + j ], ( j + 1 < irSize ? "," : "" ) );
-		std::printf( "}, %u },\n", unsigned( delays[ i ] ) );
+			std::printf( "%d%s ", taps16[ s * irSize + j ], ( j + 1 < irSize ? "," : "" ) );
+		std::printf( "}, %u },\n", unsigned( delays[ s ] ) );
 	}
 	std::printf( "};\n" );
 

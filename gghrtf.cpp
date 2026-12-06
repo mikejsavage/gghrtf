@@ -68,14 +68,12 @@ static gghIndexAndBlend indexify( float coord ) {
 }
 
 static gghIndexAndBlend elevation_index( size_t n, float elevation ) {
-	/* elevation in [-pi/2, pi/2] maps to [0, n-1]. */
-	return indexify( ( elevation + PI / 2.0f ) * InvPI * float( n - 1 ) );
+	return indexify( ( elevation + PI / 2.0f ) * InvPI * float( n - 1 ) ); // [-pi/2, pi/2] -> [0, n-1]
 }
 
 static gghIndexAndBlend azimuth_index( size_t n, float azimuth ) {
-	/* azimuth in [-pi, pi] maps to [0.5n, 1.5n] and wraps around the circle. */
-	gghIndexAndBlend b = indexify( ( InvPI * 0.5f * azimuth + 1.0f ) * float( n ) );
-	b.idx %= n;
+	gghIndexAndBlend b = indexify( ( azimuth + PI ) * ( InvPI * 0.5f ) * float( n ) ); // [-pi, pi] -> [0, n]
+	b.idx %= n; // n (i.e. 360deg) -> 0
 	return b;
 }
 
@@ -96,17 +94,14 @@ static float blend( size_t ir_base, size_t az_count, size_t azimuth_offset, floa
 }
 
 static void bilerp_hrir( float elevation, float azimuth, gghHRIR * l, gghHRIR * r ) {
-	gghIndexAndBlend elev0 = elevation_index( array_size( azimuths_per_elevation ), elevation );
-	size_t elev1 = min2( elev0.idx + 1, array_size( azimuths_per_elevation ) - 1 );
+	gghIndexAndBlend elev0 = elevation_index( array_size( elevations ), elevation );
+	size_t elev1 = min2( elev0.idx + 1, array_size( elevations ) - 1 );
 
-	size_t ir0 = 0;
-	for( size_t i = 0; i < elev0.idx; i++ ) {
-		ir0 += azimuths_per_elevation[ i ];
-	}
-	size_t ir1 = elev1 == elev0.idx ? ir0 : ir0 + azimuths_per_elevation[ elev0.idx ];
+	size_t ir0 = elevations[ elev0.idx ].base_hrir;
+	size_t ir1 = elevations[ elev1 ].base_hrir;
 
-	size_t azcount0 = azimuths_per_elevation[ elev0.idx ];
-	size_t azcount1 = azimuths_per_elevation[ elev1 ];
+	size_t azcount0 = elevations[ elev0.idx ].azimuths;
+	size_t azcount1 = elevations[ elev1 ].azimuths;
 
 	gghIndexAndBlend az0L = azimuth_index( azcount0, azimuth );
 	gghIndexAndBlend az1L = azimuth_index( azcount1, azimuth );
