@@ -10,7 +10,7 @@ data: converter
 
 release_data: converter
     build/mhr2ghrft "openal-soft/hrtf/Default HRTF.mhr" > gghrtf_data_44100Hz.h
-    build/mhr2ghrft "openal-soft/hrtf/Default HRTF.mhr" 48000 > gghrtf_data_44100Hz.h
+    build/mhr2ghrft "openal-soft/hrtf/Default HRTF.mhr" 48000 > gghrtf_data_48000Hz.h
 
 converter:
     @mkdir -p build
