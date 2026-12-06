@@ -8,14 +8,16 @@ struct gghHRIR {
 	uint8_t delay;
 };
 
-// Consider this an opaque struct that you just initialize to zero for each new source
+// State required to blend between subsequent calls to ggh_binauralize to prevent clicking
+// You should treat it as opaque and initialize it to zero for new sources
 struct gghSourceState {
-	float history[ 256 ];
-	size_t cursor;
+	float input_history[ 64 ];
+	float accum_l[ 128 ];
+	float accum_r[ 128 ];
 
 	bool has_prev;
-	gghHRIR prev_l, prev_r;
-	float prev_gain;
+	gghHRIR old_l, old_r, cur_l, cur_r;
+	float old_gain, cur_gain;
 };
 
 struct gghVec3 { float x, y, z; };

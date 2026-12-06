@@ -9,6 +9,10 @@
 static constexpr float PI = float( M_PI );
 static constexpr float InvPI = float( 1.0 / M_PI );
 
+static constexpr float DelayScale = 0.25f; // Convert 6.2 fixed to float
+static constexpr size_t kMaxDelay = 256 * DelayScale;
+static_assert( array_size( &gghSourceState::input_history ) == kMaxDelay );
+
 template< typename T, size_t N >
 constexpr size_t array_size( const T ( & )[ N ] ) { return N; }
 
@@ -82,7 +86,6 @@ static bool operator!=( const gghHRIR & a, const gghHRIR & b ) {
 }
 
 static float blend( size_t ir_base, size_t az_count, size_t azimuth_offset, float weight, gghHRIR * out ) {
-	constexpr float DelayScale = 0.25f; // convert 6.2 fixed to float
 	constexpr float Dequantize = 1.0f / 32767.0f; // s16 -> [-1-eps, 1]
 
 	size_t idx = ir_base + azimuth_offset % az_count;
@@ -105,7 +108,7 @@ static void bilerp_hrir( float elevation, float azimuth, gghHRIR * l, gghHRIR * 
 
 	gghIndexAndBlend az0L = azimuth_index( azcount0, azimuth );
 	gghIndexAndBlend az1L = azimuth_index( azcount1, azimuth );
-	gghIndexAndBlend az0R = { ( azcount0 - az0L.idx ) % azcount0, az0L.t }; // mirror left to right
+	gghIndexAndBlend az0R = { ( azcount0 - az0L.idx ) % azcount0, az0L.t }; // Mirror left to right
 	gghIndexAndBlend az1R = { ( azcount1 - az1L.idx ) % azcount1, az1L.t };
 
 	*l = { };
@@ -127,59 +130,96 @@ static void bilerp_hrir( float elevation, float azimuth, gghHRIR * l, gghHRIR * 
 	r->delay = uint8_t( roundf( right_delay ) );
 }
 
-static float convolve( const gghHRIR * hrir, const float * history, size_t history_size, size_t read_pos ) {
-	float out = 0.0f;
-	for( size_t j = 0; j < array_size( hrir->taps ); j++ ) {
-		out += hrir->taps[ j ] * history[ ( read_pos - j ) % history_size ];
+// Accumulates the convolution between the input and HRIR for a single input sample
+static void convolve( gghSourceState * s, const gghHRIR & l, const gghHRIR & r, size_t i, float sl, float sr ) {
+	for( size_t j = 0; j < array_size( l.taps ); j++ ) {
+		s->accum_l[ i + j ] += l.taps[ j ] * sl;
+		s->accum_r[ i + j ] += r.taps[ j ] * sr;
 	}
-	return out;
 }
 
 void ggh_binauralize( const gghListener & listener, gghSourceState * state, gghVec3 source_pos, float gain, const float * mono, size_t num_frames, float * stereo ) {
 	if( num_frames == 0 )
 		return;
 
-	gghVec3 to_source = normalize_or_0( source_pos - listener.pos );
-	gghVec3 right = cross( listener.forward, listener.up );
-	float x =  dot( to_source, right );
-	float y =  dot( to_source, listener.up );
-	float z = -dot( to_source, listener.forward );
+	bool changed;
+	{
+		gghVec3 to_source = normalize_or_0( source_pos - listener.pos );
+		gghVec3 right = cross( listener.forward, listener.up );
+		float x =  dot( to_source, right );
+		float y =  dot( to_source, listener.up );
+		float z = -dot( to_source, listener.forward );
 
-	gghHRIR hrir_l, hrir_r;
-	bilerp_hrir( asinf( clamp11( y ) ), atan2f( x, -z ), &hrir_l, &hrir_r );
+		gghHRIR hrir_l, hrir_r;
+		bilerp_hrir( asinf( clamp11( y ) ), atan2f( x, -z ), &hrir_l, &hrir_r );
 
-	// Abruptly switching filters causes audible clicking, so blend the previous and current filters
-	// over (up to) 64 samples
-	size_t blend_samples = 0;
-	if( state->has_prev && ( hrir_l != state->prev_l || hrir_r != state->prev_r || gain != state->prev_gain ) ) {
-		blend_samples = min2( num_frames, size_t( 64 ) );
-	}
-
-	size_t w = state->cursor;
-	size_t history_size = sizeof( state->history ) / sizeof( state->history[ 0 ] );
-	for( size_t i = 0; i < num_frames; i++ ) {
-		// Keep a ring buffer of historical input samples. Convolution needs the previous
-		// filter-size samples, plus however many samples were delayed by the ITD
-		state->history[ w % history_size ] = mono[ i ];
-
-		float l = convolve( &hrir_l, state->history, history_size, w - hrir_l.delay );
-		float r = convolve( &hrir_r, state->history, history_size, w - hrir_r.delay );
-		if( i < blend_samples ) {
-			float t = float( i ) / float( blend_samples );
-			l = lerp( convolve( &state->prev_l, state->history, history_size, w - state->prev_l.delay ), t, l );
-			r = lerp( convolve( &state->prev_r, state->history, history_size, w - state->prev_r.delay ), t, r );
+		// Abruptly switching filters causes audible clicking, so blend the previous and current filters
+		// over (up to) kBlendSamples samples
+		changed = state->has_prev && ( hrir_l != state->cur_l || hrir_r != state->cur_r || gain != state->cur_gain );
+		if( changed ) {
+			state->old_l = state->cur_l;
+			state->old_r = state->cur_r;
+			state->old_gain = state->cur_gain;
 		}
 
-		stereo[ i * 2 + 0 ] = l;
-		stereo[ i * 2 + 1 ] = r;
-		w = ( w + 1 ) % history_size;
+		state->cur_l = hrir_l;
+		state->cur_r = hrir_r;
+		state->cur_gain = gain;
 	}
-	state->cursor = w;
+
+	size_t pos = 0;
+	while( pos < num_frames ) {
+		constexpr size_t kBlendSamples = 64;
+		constexpr size_t kBlockSize = 64;
+		static_assert( kBlockSize >= kBlendSamples );
+		static_assert( array_size( &gghSourceState::accum_l ) == array_size( &gghHRIR::taps ) + kBlockSize );
+		static_assert( array_size( &gghSourceState::accum_l ) == array_size( &gghSourceState::accum_r ) );
+
+		size_t n = min2( num_frames - pos, kBlockSize );
+
+		float input[ kMaxDelay + kBlockSize ]; // Prepend kMaxDelay samples to the current input block
+		for( size_t i = 0; i < kMaxDelay; i++ ) {
+			input[ i ] = state->input_history[ i ];
+		}
+		for( size_t i = 0; i < n; i++ ) {
+			input[ kMaxDelay + i ] = mono[ pos + i ];
+		}
+
+		size_t blend_samples = pos == 0 && changed ? min2( n, size_t( kBlendSamples ) ) : 0;
+		for( size_t i = 0; i < n; i++ ) {
+			float t = blend_samples == 0 ? 1.0f : min2( float( i ) / float( blend_samples ), 1.0f );
+			float og = lerp( state->old_gain, t, 0.0f );
+			float ng = lerp( 0.0f, t, state->cur_gain );
+			if( og > 0.0f ) {
+				convolve( state, state->old_l, state->old_r, i, input[ kMaxDelay - state->old_l.delay + i ] * og, input[ kMaxDelay - state->old_r.delay + i ] * og );
+			}
+			if( ng > 0.0f ) {
+				convolve( state, state->cur_l, state->cur_r, i, input[ kMaxDelay - state->cur_l.delay + i ] * ng, input[ kMaxDelay - state->cur_r.delay + i ] * ng );
+			}
+		}
+
+		for( size_t i = 0; i < n; i++ ) {
+			stereo[ ( pos + i ) * 2 + 0 ] = state->accum_l[ i ];
+			stereo[ ( pos + i ) * 2 + 1 ] = state->accum_r[ i ];
+		}
+
+		for( size_t i = 0; i < array_size( &gghHRIR::taps ); i++ ) {
+			state->accum_l[ i ] = state->accum_l[ n + i ];
+			state->accum_r[ i ] = state->accum_r[ n + i ];
+		}
+		for( size_t i = 0; i < n; i++ ) {
+			size_t idx = i + array_size( &gghHRIR::taps );
+			state->accum_l[ idx ] = 0.0f;
+			state->accum_r[ idx ] = 0.0f;
+		}
+		for( size_t i = 0; i < kMaxDelay; i++ ) {
+			state->input_history[ i ] = input[ n + i ];
+		}
+
+		pos += n;
+	}
 
 	state->has_prev = true;
-	state->prev_l = hrir_l;
-	state->prev_r = hrir_r;
-	state->prev_gain = gain;
 }
 
 uint32_t ggh_baked_sample_rate() {
