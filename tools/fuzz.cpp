@@ -37,10 +37,14 @@ static constexpr unsigned rate = 48000;
 static constexpr unsigned frames = 2048;
 
 static float dot( gghVec3 a, gghVec3 b ) { return a.x*b.x + a.y*b.y + a.z*b.z; }
-static gghVec3 sub( gghVec3 a, gghVec3 b ) { return { a.x-b.x, a.y-b.y, a.z-b.z }; }
-static gghVec3 scale( gghVec3 v, float s ) { return { v.x*s, v.y*s, v.z*s }; }
+static gghVec3 operator-( gghVec3 a, gghVec3 b ) { return { a.x-b.x, a.y-b.y, a.z-b.z }; }
+static gghVec3 operator*( gghVec3 v, float s ) { return { v.x*s, v.y*s, v.z*s }; }
 static float len( gghVec3 v ) { return std::sqrt( dot( v, v ) ); }
-static gghVec3 normalize( gghVec3 v ) { float const l = len( v ); return ( l > 0.0f ) ? scale( v, 1.0f/l ) : v; }
+static gghVec3 normalize( gghVec3 v ) { float const l = len( v ); return ( l > 0.0f ) ? v * ( 1.0f/l ) : v; }
+
+/* OpenAL InverseClamped distance gain for Ref=1, Max=inf, Rolloff=1: 1/max(1,d).
+ * (Max must be > Ref or OpenAL skips attenuation entirely.) */
+static float distance_gain( float dist ) { return 1.0f / std::max( 1.0f, dist ); }
 
 /* Uniform random unit vector. */
 static gghVec3 random_unit( std::mt19937 & rng ) {
@@ -55,10 +59,10 @@ static gghVec3 random_unit( std::mt19937 & rng ) {
 /* An up vector orthonormal to forward. */
 static gghVec3 orthonormal_up( gghVec3 forward ) {
 	gghVec3 const worldup = { 0.0f, 1.0f, 0.0f };
-	gghVec3 up = normalize( sub( worldup, scale( forward, dot( worldup, forward ) ) ) );
+	gghVec3 up = normalize( worldup - forward * dot( worldup, forward ) );
 	if( len( up ) < 0.5f ) {
 		gghVec3 const alt = { 1.0f, 0.0f, 0.0f };
-		up = normalize( sub( alt, scale( forward, dot( alt, forward ) ) ) );
+		up = normalize( alt - forward * dot( alt, forward ) );
 	}
 	return up;
 }
@@ -98,6 +102,9 @@ static double RenderOne( Pose const & p, std::vector< gghVec3 > const & sources 
 	alSourcei( src, AL_SOURCE_RELATIVE, AL_FALSE );
 	alSourcei( src, AL_LOOPING, AL_TRUE );
 	alSourcei( src, AL_BUFFER, buf );
+	alSourcef( src, AL_REFERENCE_DISTANCE, 1.0f );
+	alSourcef( src, AL_MAX_DISTANCE, 1e9f );   // > Ref so InverseClamped attenuates
+	alSourcef( src, AL_ROLLOFF_FACTOR, 1.0f );
 	alSourcePlay( src );
 
 	gghListener const listener = { p.listener_pos, p.forward, p.up };
@@ -110,9 +117,10 @@ static double RenderOne( Pose const & p, std::vector< gghVec3 > const & sources 
 		alSource3f( src, AL_POSITION, source.x, source.y, source.z );
 		g_rend( dev, soft.data(), frames );
 
+		float const g = distance_gain( len( source - listener.pos ) );
 		for( unsigned off = 0; off < frames; off += 64 ) {
 			unsigned const n = std::min( 64u, frames - off );
-			ggh_binauralize( listener, &state, source, 1.0f, in.data() + off, n, mine.data() + off * 2 );
+			ggh_binauralize( listener, &state, source, g, in.data() + off, n, mine.data() + off * 2 );
 		}
 
 		for( unsigned i = 0; i < frames * 2; i++ ) {
@@ -161,10 +169,12 @@ int main( int argc, char **argv ) {
 		p.forward = random_unit( rng );
 		p.up = orthonormal_up( p.forward );
 
-		/* A sequence of source positions, each 1 m from the listener (unity gain). */
+		/* A sequence of source positions at random distances (0.2–20 m) and
+		 * directions, so the InverseClamped distance gain is exercised too. */
+		std::uniform_real_distribution< float > distDist( 0.2f, 20.0f );
 		std::vector< gghVec3 > sources;
 		for( unsigned k = 0; k < iters; k++ )
-			sources.push_back( sub( p.listener_pos, random_unit( rng ) ) );
+			sources.push_back( p.listener_pos - random_unit( rng ) * distDist( rng ) );
 
 		double const err = RenderOne( p, sources );
 		errors.push_back( err );
