@@ -142,7 +142,7 @@ static void convolve( gghSourceState * s, const gghHRIR & l, const gghHRIR & r, 
 	}
 }
 
-void ggh_binauralize( const gghListener & listener, gghSourceState * state, gghVec3 source_pos, float gain, const float * mono, size_t num_frames, float * stereo ) {
+void ggh_binauralize( const gghListener & listener, gghSourceState * state, gghVec3 source_pos, float gain, const float * mono, size_t num_frames, float * interleaved_stereo ) {
 	if( num_frames == 0 )
 		return;
 
@@ -203,8 +203,8 @@ void ggh_binauralize( const gghListener & listener, gghSourceState * state, gghV
 		}
 
 		for( size_t i = 0; i < n; i++ ) {
-			stereo[ ( pos + i ) * 2 + 0 ] = state->accum_l[ i ];
-			stereo[ ( pos + i ) * 2 + 1 ] = state->accum_r[ i ];
+			interleaved_stereo[ ( pos + i ) * 2 + 0 ] = state->accum_l[ i ];
+			interleaved_stereo[ ( pos + i ) * 2 + 1 ] = state->accum_r[ i ];
 		}
 
 		for( size_t i = 0; i < array_size( &gghHRIR::taps ); i++ ) {
