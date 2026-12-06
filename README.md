@@ -22,7 +22,7 @@ HRTF.mhr][mhr] from OpenAL and run the converter yourself to target some other s
 With `gghrtf.cpp`, `gghrtf.h`, and `gghrtf_data.h` in your repo, you can use it like so:
 
 ```cpp
-assert( ggh_baked_sample_rate() == your engine's sample rate );
+assert( ggh_baked_sample_rate() == kYourEngineSampleRate );
 
 gghListener listener = {
     .pos = gghVec3 { 0, 0, 0 },
