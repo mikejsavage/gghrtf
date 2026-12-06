@@ -53,7 +53,7 @@ HRTF format, which are both 100% clankware.
 
 ## License
 
-[lgpl2.1]: LICENSE.LGPL-2.0-or-later.txt
+[lgpl2.1]: LICENSE.LGPL-2.1-or-later.txt
 [apache2.0]: LICENSE.Apache-2.0.txt
 
 gghrtf is very much derived from OpenAL Soft, which is [LGPL 2.1][lgpl2.1], so gghrtf is too. The
